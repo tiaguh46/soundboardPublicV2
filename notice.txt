@@ -1,0 +1,11 @@
+Soundboard uses the following software. Setup checks whether Python and
+VB-CABLE are already installed and asks before installing either one.
+
+Python - Python Software Foundation, python.org (PSF License)
+
+VB-CABLE - VB-Audio Software, www.vb-cable.com
+VB-CABLE is donationware. If you find it useful, please donate or buy a
+license on the VB-Audio website.
+
+Also included: NumPy, sounddevice, soundfile, pynput and their
+dependencies, each under its own license.

@@ -2,6 +2,8 @@
 
  The bat file checks if you have all thats needed and then it builds the exe, if not it prompts to install whats missing just a y/n answer and it does the rest.
 
+ Adding from url at the moment best compatible with https://www.myinstants.com/ samples.
+
 # Soundboard
 
 A small Windows soundboard that plays your audio clips **mixed with your microphone** into a virtual audio cable, so people in your game, voice chat or stream hear both your voice and your sounds. You hear the clips in your own headphones at a separate volume.

@@ -52,12 +52,13 @@ Any device can be set to `(none)`. If nothing is chosen for **Send to**, the app
 ### Adding and playing sounds
 
 - Click **+ Add samples** and choose one or more audio files. Each file is copied into the app's `samples` folder, so the originals can be moved or deleted.
+- Click **+ Add from link** and paste a direct link to a WAV, MP3, OGG or FLAC file (up to 50 MB). The app downloads it into the `samples` folder, so it keeps working offline. Links to web pages, such as YouTube, do not work.
 - Click a button to play it. Sounds overlap if you press several.
 - Click **Stop all** to silence everything.
 
 ### Right-click a sample to
 
-- **Customise...** it: change its name, button colour, text colour, font, text size and hotkey in one window, with a live preview. **Default** puts a colour back to the rainbow one.
+- **Customise...** it: change its name, button colour, text colour, font, text size, hotkey and sound link in one window, with a live preview. Paste a link under **Sound link** and press **Load** (or just **Save**) to swap that button's sound for the one at the link. **Default** puts a colour back to the rainbow one.
 - **Rename** it
 - **Set hotkey**: press the key or combination you want (Esc cancels). A combination already used by another sample moves to the new one.
 - **Clear hotkey**

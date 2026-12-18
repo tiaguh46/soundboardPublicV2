@@ -2,9 +2,13 @@
 import colorsys
 import json
 import queue
+import re
 import shutil
 import sys
+import tempfile
 import threading
+import urllib.parse
+import urllib.request
 import tkinter as tk
 from pathlib import Path
 from tkinter import colorchooser, filedialog, messagebox, simpledialog, ttk
@@ -30,6 +34,8 @@ COLUMNS = 5
 PAD = 128  # size of one sound pad
 TEXT_SIZE = 10  # default text size on a pad
 NONE = "(none)"
+AUDIO_TYPES = (".wav", ".mp3", ".ogg", ".flac")
+MAX_DOWNLOAD = 50 * 1024 * 1024  # largest sound fetched from a link
 
 
 def load_audio(path):
@@ -44,6 +50,46 @@ def load_audio(path):
         new = np.linspace(0, 1, length, endpoint=False)
         data = np.column_stack([np.interp(new, old, data[:, c]) for c in (0, 1)])
     return data.astype("float32")
+
+
+def sniff_type(head):
+    """Guess the audio type from the first bytes of a file."""
+    if head[:4] == b"RIFF":
+        return ".wav"
+    if head[:4] == b"OggS":
+        return ".ogg"
+    if head[:4] == b"fLaC":
+        return ".flac"
+    if head[:3] == b"ID3" or (len(head) > 1 and head[0] == 0xFF and head[1] & 0xE0 == 0xE0):
+        return ".mp3"
+    return None
+
+
+def download_sound(url):
+    """Fetch an audio file from a link into a temp folder and return its path."""
+    url = url.strip()
+    if "://" not in url:
+        url = "https://" + url
+    parts = urllib.parse.urlsplit(url)
+    if parts.scheme not in ("http", "https") or not parts.netloc:
+        raise ValueError("Use a link that starts with http:// or https://")
+    request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 Soundboard"})
+    with urllib.request.urlopen(request, timeout=20) as reply:
+        name = reply.headers.get_filename() or Path(urllib.parse.unquote(
+            urllib.parse.urlsplit(reply.geturl()).path)).name
+        data = reply.read(MAX_DOWNLOAD + 1)
+    if len(data) > MAX_DOWNLOAD:
+        raise ValueError("That file is larger than 50 MB.")
+    name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", name).strip(" .") or "sound"
+    kind = sniff_type(data[:4])
+    if Path(name).suffix.lower() not in AUDIO_TYPES:
+        if not kind:
+            raise ValueError("That link opens a web page, not a sound.\n"
+                             "Use a direct link to a WAV, MP3, OGG or FLAC file.")
+        name += kind
+    target = Path(tempfile.mkdtemp(prefix="soundboard_")) / name
+    target.write_bytes(data)
+    return target
 
 
 class Voices:
@@ -236,6 +282,7 @@ class App:
         self.root = root
         self.engine = Engine()
         self.events = queue.Queue()
+        self.downloads = queue.Queue()  # sounds fetched from links
         self.hotkeys = Hotkeys(self.events)
         self.cache = {}
         self.pads = {}
@@ -374,6 +421,7 @@ class App:
         bar = ttk.Frame(root, padding=(14, 0))
         bar.pack(fill="x")
         self.button(bar, "+  Add samples", self.add_samples, self.ACCENT, self.INK).pack(side="left")
+        self.button(bar, "+  Add from link", self.add_from_link, self.CARD, self.TEXT).pack(side="left", padx=(8, 0))
         self.button(bar, "Stop all", self.stop_all, self.CARD, self.TEXT, self.DANGER).pack(side="left", padx=8)
         self.status = ttk.Label(bar, text="")
         self.status.pack(side="left", padx=4)
@@ -472,19 +520,57 @@ class App:
             filetypes=[("Audio", "*.wav *.mp3 *.ogg *.flac"), ("All files", "*.*")])
         for source in map(Path, paths):
             try:
-                load_audio(source)  # reject files we cannot play
-                target = SAMPLES / source.name
-                number = 2
-                while target.exists():
-                    target = SAMPLES / f"{source.stem}_{number}{source.suffix}"
-                    number += 1
-                shutil.copy2(source, target)
-                self.sounds.append({"name": source.stem, "file": target.name,
-                                    "volume": 1.0, "hotkey": None})
+                self.add_file(source)
             except Exception as exc:
                 messagebox.showerror("Could not add file", f"{source.name}\n{exc}")
         self.save()
         self.draw_buttons()
+
+    def add_file(self, source):
+        load_audio(source)  # reject files we cannot play
+        SAMPLES.mkdir(exist_ok=True)
+        target = SAMPLES / source.name
+        number = 2
+        while target.exists():
+            target = SAMPLES / f"{source.stem}_{number}{source.suffix}"
+            number += 1
+        shutil.copy2(source, target)
+        self.sounds.append({"name": source.stem, "file": target.name,
+                            "volume": 1.0, "hotkey": None})
+
+    def add_from_link(self):
+        url = simpledialog.askstring(
+            "Add from link", "Paste a direct link to a WAV, MP3, OGG or FLAC file:",
+            parent=self.root)
+        if not url or not url.strip():
+            return
+        self.status.configure(text="Downloading...")
+        self.fetch(url, lambda source, error: self.finish_download(url, source, error))
+
+    def fetch(self, url, done):
+        """Download a link in the background, then call done(path, error) in the window."""
+        def work():
+            try:
+                self.downloads.put((done, download_sound(url), None))
+            except Exception as exc:
+                self.downloads.put((done, None, exc))
+        threading.Thread(target=work, daemon=True).start()
+
+    def finish_download(self, url, source, error):
+        self.status.configure(text="")
+        try:
+            if error:
+                raise error
+            self.add_file(source)
+            self.sounds[-1]["url"] = url.strip()
+            self.save()
+            self.draw_buttons()
+            self.status.configure(text=f"Added '{self.sounds[-1]['name']}'")
+        except Exception as exc:
+            messagebox.showerror("Could not add from link", f"{url.strip()}\n\n{exc}")
+        finally:
+            if source:
+                shutil.rmtree(source.parent, ignore_errors=True)
 
     def play(self, sound):
         try:
@@ -527,7 +613,7 @@ class App:
             self.draw_buttons()
 
     def customise(self, sound):
-        """Window to change one button's name, colours, font, text size and hotkey."""
+        """Window to change one button's name, colours, font, text size, hotkey and sound."""
         index = self.sounds.index(sound)
         draft = {key: sound.get(key) for key in ("name", "color", "text_color", "font", "size", "hotkey")}
         win = tk.Toplevel(self.root, bg=self.BG, padx=18, pady=16)
@@ -541,6 +627,8 @@ class App:
         name = tk.StringVar(value=sound["name"])
         family = tk.StringVar(value=draft["font"] or self.FONT)
         size = tk.StringVar(value=str(draft["size"] or TEXT_SIZE))
+        link = tk.StringVar(value=sound.get("url", ""))
+        loaded = {"url": sound.get("url", ""), "file": None, "busy": False}
 
         def refresh(*_):
             draft["name"] = name.get().strip() or sound["name"]
@@ -625,12 +713,75 @@ class App:
         for text, command in (("Change", change_key), ("Clear", clear_key)):
             small(text, command, keys).pack(side="left", padx=(0, 8))
 
+        def drop_download():
+            if loaded["file"]:
+                shutil.rmtree(loaded["file"].parent, ignore_errors=True)
+                loaded["file"] = None
+
+        def load_link(then=None):
+            url = link.get().strip()
+            if not url or loaded["busy"]:
+                return
+            loaded["busy"] = True
+            link_note.configure(text="Downloading...", fg=self.MUTED)
+
+            def done(source, error):
+                loaded["busy"] = False
+                try:
+                    if error:
+                        raise error
+                    load_audio(source)  # reject files we cannot play
+                except Exception as exc:
+                    if source:
+                        shutil.rmtree(source.parent, ignore_errors=True)
+                    if win.winfo_exists():
+                        link_note.configure(text=f"Could not load: {exc}", fg=self.DANGER)
+                    return
+                if not win.winfo_exists():
+                    shutil.rmtree(source.parent, ignore_errors=True)
+                    return
+                drop_download()
+                loaded["url"], loaded["file"] = url, source
+                link_note.configure(text=f"Loaded {source.name}. Save to use it.", fg=self.ACCENT)
+                if then:
+                    then()
+            self.fetch(url, done)
+
+        label(8, "Sound link")
+        tk.Entry(win, textvariable=link, bg=self.CARD, fg=self.TEXT, insertbackground=self.TEXT,
+                 relief="flat", font=(self.FONT, 10), width=26).grid(
+                     row=8, column=1, sticky="ew", ipady=4, pady=(8, 0))
+        small("Load", load_link).grid(row=8, column=2, padx=(8, 0), pady=(8, 0))
+        link_note = tk.Label(win, bg=self.BG, fg=self.MUTED, font=(self.FONT, 9), anchor="w",
+                             justify="left", wraplength=300,
+                             text="Paste a direct link to a WAV, MP3, OGG or FLAC file.")
+        link_note.grid(row=9, column=1, columnspan=2, sticky="w", pady=(4, 0))
+
         def close():
             self.waiting_for_key = None
+            drop_download()
             win.destroy()
 
         def apply():
+            if loaded["busy"]:
+                return
+            if link.get().strip() and link.get().strip() != loaded["url"]:
+                load_link(apply)  # fetch the pasted link first, then save
+                return
             refresh()
+            if loaded["file"]:
+                old = sound["file"]
+                self.add_file(loaded["file"])  # copies it into the samples folder
+                added = self.sounds.pop()
+                sound["file"], sound["url"] = added["file"], loaded["url"]
+                if not any(other["file"] == old for other in self.sounds):
+                    self.cache.pop(old, None)
+                    try:
+                        (SAMPLES / old).unlink()
+                    except OSError:
+                        pass
+            elif not link.get().strip():
+                sound.pop("url", None)
             sound["name"] = draft["name"]
             for key in ("color", "text_color", "font", "size"):
                 if draft[key] is None:
@@ -641,7 +792,7 @@ class App:
             self.set_hotkey(sound, draft["hotkey"])  # also saves and redraws the pads
 
         actions = tk.Frame(win, bg=self.BG)
-        actions.grid(row=8, column=0, columnspan=3, sticky="e", pady=(18, 0))
+        actions.grid(row=10, column=0, columnspan=3, sticky="e", pady=(18, 0))
         self.button(actions, "Cancel", close, self.CARD, self.TEXT).pack(side="right")
         self.button(actions, "Save", apply, self.ACCENT, self.INK).pack(side="right", padx=8)
 
@@ -668,6 +819,9 @@ class App:
         self.draw_buttons()
 
     def poll_hotkeys(self):
+        while not self.downloads.empty():
+            done, source, error = self.downloads.get()
+            done(source, error)
         while not self.events.empty():
             combo = self.events.get()
             if self.waiting_for_key:

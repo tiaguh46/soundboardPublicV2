@@ -1,4 +1,4 @@
-#!!!!The exe file must be built from the bat file so all files are there!!!
+# !!!!The exe file must be built from the bat file so all files are there!!!
 
 # Soundboard
 

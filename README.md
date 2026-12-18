@@ -1,5 +1,7 @@
 # !!!!The exe file must be built from the bat file so all files are there!!!
 
+The bat file checks if you have all thats needed and then it builds the exe, if not it prompts to install whats missing just a y/n answer and it does the rest.
+
 # Soundboard
 
 A small Windows soundboard that plays your audio clips **mixed with your microphone** into a virtual audio cable, so people in your game, voice chat or stream hear both your voice and your sounds. You hear the clips in your own headphones at a separate volume.
